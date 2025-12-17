@@ -1,0 +1,6 @@
+# requirements.txt
+opencv-python
+numpy
+tensorflow  # o pytorch, según tu modelo
+mediapipe   # útil para detección de manos
+argparse
