@@ -5,10 +5,14 @@ import fcntl
 import sys
 import os
 
+# Clase principal
+#No agregar acentos en la propia page, ya que la aplicación no lo procesa
 class InterpretadorLenguaSenas:
     def __init__(self):
         self.cap = None  # Cámara
         self.modelo = None  # Modelo ML (si lo tienes)
+        self.fullscreen = False  # Estado de pantalla completa
+        self.window_name = 'Interpretador Lengua de Señas'
         self.inicializar()  # Inicializa TODO aquí
         
     def inicializar(self):
@@ -29,7 +33,7 @@ class InterpretadorLenguaSenas:
         # self.modelo = tf.keras.models.load_model('modelo.h5')
         
     def iniciar_camara(self):
-        """Abre la cámara UNA sola vez"""
+        """Abre la cámara UNA sola vez con configuración HD"""
         if self.cap is not None:
             print("⚠️  Cámara ya abierta")
             return
@@ -37,65 +41,103 @@ class InterpretadorLenguaSenas:
         self.cap = cv2.VideoCapture(0)
         if not self.cap.isOpened():
             raise Exception("❌ No se pudo abrir la cámara")
-            
-        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-        print("✅ Cámara iniciada")
         
-    def procesar_frame(self, frame):
-        """Procesa un frame (aquí va tu lógica)"""
-        # 1. Extraer ROI (mano)
-        roi = frame[50:300, 50:300]  # Área fija
+        # Configuración HD mejorada
+        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        self.cap.set(cv2.CAP_PROP_FPS, 30)
         
-        # 2. Preprocesar para modelo
-        if roi.size > 0:
-            # Redimensionar
-            roi_procesado = cv2.resize(roi, (224, 224))
-            # Normalizar
-            roi_procesado = roi_procesado.astype('float32') / 255.0
-            
-            # 3. Aquí iría la predicción con el modelo
-            # seña = self.modelo.predict(np.expand_dims(roi_procesado, axis=0))
-            
-            # 4. Simulación
-            seña_predicha = "A"
-            confianza = 0.95
-            
-            return seña_predicha, confianza, roi
-            
-        return None, 0.0, None
+        # Configuraciones adicionales para mejor calidad
+        self.cap.set(cv2.CAP_PROP_AUTOFOCUS, 1)
+        self.cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)
         
-    def dibujar_interfaz(self, frame, seña=None, confianza=0.0, roi=None):
-        """Dibuja la interfaz en pantalla"""
-        # Rectángulo para ROI
-        cv2.rectangle(frame, (50, 50), (300, 300), (0, 255, 0), 2)
-        cv2.putText(frame, "ROI Mano", (50, 40), 
-                   cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+        # Verificar resolución real obtenida
+        width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        print(f"✅ Camara iniciada en {width}x{height}")
         
-        # Resultados de predicción
-        if seña:
-            texto = f"Seña: {seña}"
-            cv2.putText(frame, texto, (350, 50), 
-                       cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-            
-            conf_texto = f"Confianza: {confianza:.2%}"
-            cv2.putText(frame, conf_texto, (350, 90), 
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
+    def toggle_fullscreen(self):
+        """Alterna entre modo pantalla completa y ventana normal"""
+        self.fullscreen = not self.fullscreen
+        if self.fullscreen:
+            cv2.setWindowProperty(self.window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
         else:
-            cv2.putText(frame, "Coloca la mano en el cuadro verde", (350, 50),
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+            cv2.setWindowProperty(self.window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_NORMAL)
+    
+
+    
+    def dibujar_texto_con_fondo(self, frame, texto, posicion, fuente, escala, color, grosor, color_fondo=(0, 0, 0), alpha=0.6):
+        """Dibuja texto con fondo semi-transparente para mejor legibilidad"""
+        # Obtener tamaño del texto
+        (ancho_texto, alto_texto), baseline = cv2.getTextSize(texto, fuente, escala, grosor)
         
-        # Instrucciones
-        cv2.putText(frame, "Q: Salir  |  S: Guardar ejemplo", (10, 460),
-                   cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+        x, y = posicion
+        padding = 8
+        
+        # Crear overlay para transparencia
+        overlay = frame.copy()
+        
+        # Dibujar rectángulo de fondo
+        cv2.rectangle(overlay, 
+                     (x - padding, y - alto_texto - padding),
+                     (x + ancho_texto + padding, y + baseline + padding),
+                     color_fondo, -1)
+        
+        # Aplicar transparencia
+        cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0, frame)
+        
+        # Dibujar texto
+        cv2.putText(frame, texto, (x, y), fuente, escala, color, grosor, cv2.LINE_AA)
+        
+        return frame
+        
+    def dibujar_interfaz(self, frame):
+        """Dibuja la interfaz simplificada en pantalla"""
+        h, w = frame.shape[:2]
+        
+        # Título principal (más pequeño)
+        titulo = "Interpretador de Lengua de Senas"
+        self.dibujar_texto_con_fondo(frame, titulo, (20, 35), 
+                                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        
+        # Estado de la cámara
+        estado = "Cámara Activa"
+        self.dibujar_texto_con_fondo(frame, estado, (20, 70), 
+                                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+        
+        # Resolución (movida a la izquierda)
+        resolucion = f"{w}x{h}"
+        self.dibujar_texto_con_fondo(frame, resolucion, (20, 105), 
+                                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+        
+        # Instrucciones en la parte inferior
+        instrucciones = [
+            "Q/ESC: Salir",
+            "F: Pantalla Completa"
+        ]
+        
+        y_offset = h - 80
+        for i, instruccion in enumerate(instrucciones):
+            self.dibujar_texto_con_fondo(frame, instruccion, (20, y_offset + i * 35), 
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1,
+                                        color_fondo=(40, 40, 40), alpha=0.7)
+        
+        # Indicador de modo pantalla completa
+        if self.fullscreen:
+            modo = "Modo: Pantalla Completa"
+            self.dibujar_texto_con_fondo(frame, modo, (w - 350, h - 30), 
+                                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 1)
         
         return frame
         
     def ejecutar(self):
         """Bucle principal - ejecuta la aplicación"""
-        print("🚀 Iniciando interpretación de lengua de señas...")
-        print("📌 Presione 'q' para salir")
-        print("📌 Presione 's' para guardar un ejemplo")
+        print("Interpretador de Lengua de Señas")
+        print("Presione 'Q' o 'ESC' para salir")
+        print("Presione 'F' para pantalla completa")
+        
+        # Crear ventana con capacidad de redimensionar
+        cv2.namedWindow(self.window_name, cv2.WINDOW_NORMAL)
         
         try:
             while self.cap.isOpened():
@@ -108,29 +150,20 @@ class InterpretadorLenguaSenas:
                 # 2. Voltear horizontalmente (como espejo)
                 frame = cv2.flip(frame, 1)
                 
-                # 3. Procesar frame
-                seña, confianza, roi = self.procesar_frame(frame)
+                # 3. Dibujar interfaz simplificada
+                frame = self.dibujar_interfaz(frame)
                 
-                # 4. Dibujar interfaz
-                frame = self.dibujar_interfaz(frame, seña, confianza, roi)
-                
-                # 5. Mostrar ventanas
-                cv2.imshow('Interpretador Lengua de Senas', frame)
-                
-                # if roi is not None:
-                #     cv2.imshow('ROI - Mano', roi)
+                # 5. Mostrar ventana
+                cv2.imshow(self.window_name, frame)
                 
                 # 6. Controlar teclas
                 key = cv2.waitKey(1) & 0xFF
                 
-                if key == ord('q'):
+                if key == ord('q') or key == 27:  # 'q' o ESC
                     print("\n👋 Saliendo...")
                     break
-                elif key == ord('s') and roi is not None:
-                    # Guardar ejemplo para entrenamiento
-                    timestamp = time.strftime("%Y%m%d_%H%M%S")
-                    cv2.imwrite(f"ejemplo_{timestamp}.jpg", roi)
-                    print(f"💾 Ejemplo guardado: ejemplo_{timestamp}.jpg")
+                elif key == ord('f'):  # 'f' para fullscreen
+                    self.toggle_fullscreen()
                     
         except KeyboardInterrupt:
             print("\n⚠️  Interrumpido por el usuario")
