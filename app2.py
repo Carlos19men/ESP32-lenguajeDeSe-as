@@ -5,32 +5,55 @@ import fcntl
 import sys
 import os
 
+# Importar modulos personalizados
+from ultis.config import Config
+from ultis.modelo_predictor import ModeloPredictor
+from ultis.serial_comm import SerialCommunicator
+
 # Clase principal
-#No agregar acentos en la propia page, ya que la aplicación no lo procesa
+#No agregar acentos en la propia page, ya que la aplicacion no lo procesa
 class InterpretadorLenguaSenas:
-    def __init__(self):
-        self.cap = None  # Cámara
-        self.modelo = None  # Modelo ML (si lo tienes)
+    def __init__(self, usar_modelo=True, usar_serial=True):
+        self.cap = None  # Camara
+        self.predictor = None  # Predictor del modelo CNN
+        self.serial = None  # Comunicacion serial
         self.fullscreen = False  # Estado de pantalla completa
-        self.window_name = 'Interpretador Lengua de Señas'
-        self.inicializar()  # Inicializa TODO aquí
+        self.window_name = 'Interpretador Lengua de Senas'
+        self.usar_modelo = usar_modelo
+        self.usar_serial = usar_serial
+        self.ultima_prediccion = None
+        self.ultima_confianza = 0.0
+        self.mostrar_roi = True  # Mostrar cuadro de ROI
+        self.inicializar()  # Inicializa TODO aqui
         
     def inicializar(self):
         """Inicializa todos los recursos UNA sola vez"""
         if self.cap is not None:
-            print("⚠️  Ya está inicializado")
+            print("⚠️  Ya esta inicializado")
             return
             
-        print("🔄 Inicializando...")
+        print("Inicializando sistema...")
         self.cargar_modelo()
         self.iniciar_camara()
+        self.iniciar_serial()
         
     def cargar_modelo(self):
-        """Carga el modelo de ML (simulado por ahora)"""
-        print("✅ Modelo cargado (simulación)")
-        # Para cargar un modelo real:
-        # import tensorflow as tf
-        # self.modelo = tf.keras.models.load_model('modelo.h5')
+        """Carga el modelo CNN"""
+        if not self.usar_modelo:
+            print("⚠️  Modo sin modelo (solo camara)")
+            return
+            
+        try:
+            self.predictor = ModeloPredictor(
+                modelo_path=Config.MODEL_PATH,
+                clases=Config.CLASES,
+                umbral_confianza=Config.UMBRAL_CONFIANZA
+            )
+            print("✅ Modelo CNN cargado exitosamente")
+        except Exception as e:
+            print(f"⚠️  Error al cargar modelo: {e}")
+            print("   Continuando sin modelo...")
+            self.usar_modelo = False
         
     def iniciar_camara(self):
         """Abre la cámara UNA sola vez con configuración HD"""
@@ -55,6 +78,29 @@ class InterpretadorLenguaSenas:
         width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         print(f"✅ Camara iniciada en {width}x{height}")
+    
+    def iniciar_serial(self):
+        """Inicia la comunicacion serial con ESP32"""
+        if not self.usar_serial:
+            print("⚠️  Modo sin comunicacion serial")
+            return
+        
+        try:
+            self.serial = SerialCommunicator(
+                baudrate=Config.SERIAL_BAUDRATE,
+                timeout=1
+            )
+            
+            if self.serial.conectar(Config.SERIAL_PORT):
+                print("✅ Comunicacion serial establecida")
+            else:
+                print("⚠️  No se pudo conectar al ESP32")
+                print("   Continuando sin serial...")
+                self.usar_serial = False
+        except Exception as e:
+            print(f"⚠️  Error en serial: {e}")
+            print("   Continuando sin serial...")
+            self.usar_serial = False
         
     def toggle_fullscreen(self):
         """Alterna entre modo pantalla completa y ventana normal"""
@@ -95,25 +141,49 @@ class InterpretadorLenguaSenas:
         """Dibuja la interfaz simplificada en pantalla"""
         h, w = frame.shape[:2]
         
-        # Título principal (más pequeño)
+        # Titulo principal (mas pequeno)
         titulo = "Interpretador de Lengua de Senas"
         self.dibujar_texto_con_fondo(frame, titulo, (20, 35), 
                                      cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
         
-        # Estado de la cámara
-        estado = "Cámara Activa"
-        self.dibujar_texto_con_fondo(frame, estado, (20, 70), 
-                                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+        # Estado del sistema
+        estado_modelo = "Modelo: ON" if self.usar_modelo else "Modelo: OFF"
+        color_modelo = (0, 255, 0) if self.usar_modelo else (0, 165, 255)
+        self.dibujar_texto_con_fondo(frame, estado_modelo, (20, 70), 
+                                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, color_modelo, 1)
         
-        # Resolución (movida a la izquierda)
-        resolucion = f"{w}x{h}"
-        self.dibujar_texto_con_fondo(frame, resolucion, (20, 105), 
-                                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+        estado_serial = "ESP32: ON" if (self.usar_serial and self.serial and self.serial.esta_conectado()) else "ESP32: OFF"
+        color_serial = (0, 255, 0) if (self.usar_serial and self.serial and self.serial.esta_conectado()) else (0, 0, 255)
+        self.dibujar_texto_con_fondo(frame, estado_serial, (20, 100), 
+                                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, color_serial, 1)
+        
+        # ROI para deteccion de mano
+        if self.mostrar_roi:
+            roi_x, roi_y, roi_size = Config.ROI_X, Config.ROI_Y, Config.ROI_SIZE
+            cv2.rectangle(frame, (roi_x, roi_y), (roi_x + roi_size, roi_y + roi_size), (0, 255, 0), 2)
+            cv2.putText(frame, "ROI", (roi_x, roi_y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+        
+        # Prediccion actual (grande en el centro-derecha)
+        if self.ultima_prediccion:
+            # Letra predicha (grande)
+            letra_texto = f"Letra: {self.ultima_prediccion}"
+            self.dibujar_texto_con_fondo(frame, letra_texto, (w - 350, 100), 
+                                         cv2.FONT_HERSHEY_DUPLEX, 1.2, (0, 255, 0), 2)
+            
+            # Confianza
+            conf_texto = f"Confianza: {self.ultima_confianza:.1%}"
+            self.dibujar_texto_con_fondo(frame, conf_texto, (w - 350, 150), 
+                                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
+        else:
+            if self.usar_modelo:
+                self.dibujar_texto_con_fondo(frame, "Esperando senal...", (w - 350, 100), 
+                                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (128, 128, 128), 1)
         
         # Instrucciones en la parte inferior
         instrucciones = [
             "Q/ESC: Salir",
-            "F: Pantalla Completa"
+            "F: Pantalla Completa",
+            "R: Toggle ROI"
         ]
         
         y_offset = h - 80
@@ -150,7 +220,22 @@ class InterpretadorLenguaSenas:
                 # 2. Voltear horizontalmente (como espejo)
                 frame = cv2.flip(frame, 1)
                 
-                # 3. Dibujar interfaz simplificada
+                # 3. Procesar con modelo CNN si esta disponible
+                if self.usar_modelo and self.predictor:
+                    roi_x, roi_y, roi_size = Config.ROI_X, Config.ROI_Y, Config.ROI_SIZE
+                    letra, confianza, roi = self.predictor.predecir_con_roi(
+                        frame, roi_x, roi_y, roi_size, roi_size
+                    )
+                    
+                    if letra:
+                        self.ultima_prediccion = letra
+                        self.ultima_confianza = confianza
+                        
+                        # Enviar al ESP32 si esta conectado
+                        if self.usar_serial and self.serial:
+                            self.serial.enviar_caracter(letra)
+                
+                # 4. Dibujar interfaz
                 frame = self.dibujar_interfaz(frame)
                 
                 # 5. Mostrar ventana
@@ -160,15 +245,19 @@ class InterpretadorLenguaSenas:
                 key = cv2.waitKey(1) & 0xFF
                 
                 if key == ord('q') or key == 27:  # 'q' o ESC
-                    print("\n👋 Saliendo...")
+                    print("\nSaliendo...")
                     break
                 elif key == ord('f'):  # 'f' para fullscreen
                     self.toggle_fullscreen()
+                elif key == ord('r'):  # 'r' para toggle ROI
+                    self.mostrar_roi = not self.mostrar_roi
                     
         except KeyboardInterrupt:
             print("\n⚠️  Interrumpido por el usuario")
         except Exception as e:
             print(f"❌ Error: {e}")
+            import traceback
+            traceback.print_exc()
         finally:
             self.liberar_recursos()
             
@@ -176,7 +265,10 @@ class InterpretadorLenguaSenas:
         """Libera todos los recursos al final"""
         if self.cap and self.cap.isOpened():
             self.cap.release()
-            print("✅ Cámara liberada")
+            print("✅ Camara liberada")
+        
+        if self.serial and self.serial.esta_conectado():
+            self.serial.desconectar()
             
         cv2.destroyAllWindows()
         print("✅ Recursos liberados")

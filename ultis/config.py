@@ -1,22 +1,28 @@
 # utils/config.py
 class Config:
-    # Configuración de cámara
-    CAMERA_WIDTH = 640
-    CAMERA_HEIGHT = 480
+    # Configuracion de camara
+    CAMERA_WIDTH = 1280
+    CAMERA_HEIGHT = 720
     CAMERA_FPS = 30
     
-    # Configuración de ROI (Región de Interés)
+    # Configuracion de ROI (Region de Interes)
     ROI_X = 50
     ROI_Y = 50
-    ROI_SIZE = 250
+    ROI_SIZE = 300
     
-    # Configuración del modelo
+    # Configuracion del modelo
     MODEL_INPUT_SIZE = (224, 224)
-    MODEL_PATH = "modelo/modelo_entrenado.h5"
+    MODEL_PATH = "modelo/entrenamiento/modelo_entrenado.h5"
+    UMBRAL_CONFIANZA = 0.75  # Confianza minima para aceptar prediccion
     
-    # Clases (ajustar según tu dataset)
+    # Comunicacion Serial
+    SERIAL_BAUDRATE = 115200
+    SERIAL_PORT = None  # None para auto-deteccion
+    SERIAL_INTERVALO = 0.5  # Segundos entre envios
+    
+    # Clases (ajustar segun tu dataset)
     CLASES = [
         'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J',
-        'K', 'L', 'M', 'N', 'Ñ', 'O', 'P', 'Q', 'R', 'S',
+        'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S',
         'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-   ]
+    ]
